@@ -292,18 +292,32 @@ def test_ruling_verifier_strict_fails_only_on_new_mismatch(tmp_path, capsys):
     capsys.readouterr()
 
 
-def test_sangsaeng_pre_acquisition_lease_is_pending_with_both_readings():
-    """상생임대 — 취득 전 체결·취득과 동시에 개시한 임대차: 예규(불충족)와 조심 2026서2935(충족)가 갈린다. 확정하지 않는다."""
+def test_sangsaeng_pre_acquisition_lease_follows_tribunal_with_ruling_note():
+    """상생임대 — 취득 전 체결·취득과 동시에 개시한 임대차: 예규(불충족)와 조심 2026서2935(충족)가 갈린다.
+    해석을 뒤집은 심판례가 있으므로 심판례대로 충족, 예규 결론은 해석충돌에 함께 싣는다(2026-12-07 전환)."""
     from tax_nodes.yangdo_gigan import _상생판정
     from datetime import date
     first = {"임차인": "A", "계약일": "2021-01-20", "개시일": "2021-03-16", "종료일": "2023-03-15", "보증금": 400_000_000}
     second = {"임차인": "B", "계약일": "2023-02-10", "개시일": "2023-03-16", "종료일": "2025-03-15", "보증금": 420_000_000}
     r = _상생판정([first, second], date(2021, 3, 16), date(2025, 7, 8), "20250708")
-    assert r["충족"] is None
+    assert r["충족"] is True and r["적용기준"] == "심판례"
     assert r["해석충돌"]["예규"]["충족"] is False and r["해석충돌"]["심판례"]["충족"] is True
-    # 전 소유자의 임차인을 승계한 계약(취득 전 개시)은 다툼 없이 직전임대차계약이 아니다 — 보류가 아니라 탈락
+    # 전 소유자의 임차인을 승계한 계약(취득 전 개시)은 다툼 없이 직전임대차계약이 아니다 — 탈락
     inherited = dict(first, 개시일="2021-02-01")
     assert _상생판정([inherited, second], date(2021, 3, 16), date(2025, 7, 8), "20250708")["충족"] is False
     # 취득 후 체결한 계약이면 종전대로 충족
     after = dict(first, 계약일="2021-03-16")
     assert _상생판정([after, second], date(2021, 3, 16), date(2025, 7, 8), "20250708")["충족"] is True
+
+
+def test_sangsaeng_tribunal_basis_is_shown_in_transfer_tax_grounds():
+    """심판례대로 충족시킨 상생임대는 양도세 결과 근거표에 예규와 갈린다는 메모가 남아야 한다(R2103909-1 사실)."""
+    import json
+    from tax_nodes.engine import 실행
+    case = next(c for c in map(json.loads, (ROOT / "data" / "verification" / "node_cases" / "rulings6_yangdo.jsonl")
+                               .read_text(encoding="utf-8").splitlines()) if c["case_id"] == "R2103909-1")
+    ctx = 실행(dict(case["사실"]), int(case["연도"]), 세목=case["세목"], 기준일=case["기준일"])
+    assert ctx.값("상생임대_요건판정")["충족"] is True
+    assert ctx.값("상생임대주택", None) is True and ctx.값("거주요건배제", None) is True
+    memo = ctx.상수근거.get("상생임대 해석충돌", "")
+    assert "2026서2935" in memo and "재산세제과-1440" in memo
