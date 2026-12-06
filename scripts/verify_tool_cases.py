@@ -93,6 +93,8 @@ def run(only_tool: str = "", only_case: str = "") -> tuple[int, list, int, list]
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # Windows cp949 콘솔에서 — 같은 문자로 출력이 죽지 않게
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--tool", default="")
     ap.add_argument("--case", default="")

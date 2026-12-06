@@ -99,6 +99,8 @@ def run_case(c: dict):
 
 
 def main(argv) -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # Windows cp949 콘솔에서 — 같은 문자로 출력이 죽지 않게
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     _load_all()
     strict = "--strict" in argv
     argv = [a for a in argv if a != "--strict"]
