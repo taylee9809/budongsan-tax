@@ -145,6 +145,11 @@ def 영제155조의3제1항(ctx):
         판정 = ctx.값("상생임대_요건판정", None)
         if isinstance(판정, dict) and 판정.get("충족") and (판정.get("효과") or "").startswith("거주기간 제한 배제"):
             ctx.상수근거["상생임대"] = "영 §155의3①1호 요건 판정 노드 — 충족(2022.8.2. 이후 양도)"
+            충돌 = 판정.get("해석충돌") or next((v.get("해석충돌") for v in (판정.get("호별") or {}).values()
+                                              if isinstance(v, dict) and v.get("해석충돌")), None)
+            if 충돌:
+                ctx.상수근거["상생임대 해석충돌"] = "%s — 심판례대로 충족(%s). 예규: %s. %s" % (
+                    충돌["쟁점"], 충돌["심판례"]["근거"], 충돌["예규"]["근거"], 충돌["안내"])
             return {"거주요건배제": True, "상생임대주택": True}
     if not ctx.사실값("상생임대", False):
         return 미적용("상생임대주택 아님")
