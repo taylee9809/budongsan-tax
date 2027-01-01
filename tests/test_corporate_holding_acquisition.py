@@ -99,7 +99,10 @@ def test_jongbu_rejects_bad_input_and_states_limits():
     for y in (2019, 2022, 2024):                 # 검증되지 않은 과거 연도는 거부한다
         with pytest.raises(Exception):
             jongbu(y, 600_000_000, 1)
-    assert any("추정" in n for n in jongbu(2031, 600_000_000, 1)["주의"])     # 미래 연도는 추정임을 밝힌다
+    # 2026.12.22. 개정(법률 제22153호)으로 2027년 성립분부터 세율(3.5%/5% → 2028년~ 5%)·공제가 바뀌었다.
+    # 미래 연도를 2026년 값으로 추정하지 않고 개정 내용을 알리며 멈춘다.
+    with pytest.raises(Exception, match="개정"):
+        jongbu(2031, 600_000_000, 1)
     r = jongbu(2026, 600_000_000, 1)
     assert r["다루지 않는 것"] is JONGBU_NOT_COVERED
     assert any("토지분" in x for x in r["다루지 않는 것"]) and any("재산세액 공제" in x for x in r["주의"])

@@ -84,15 +84,33 @@ def fetch_current(oc: str, name: str) -> tuple[dict | None, str]:
     laws = data["LawSearch"].get("law", [])
     if isinstance(laws, dict):
         laws = [laws]
-    for law in laws:
-        if law.get("법령명한글") == name and law.get("현행연혁코드") == "현행":
-            return {
-                "mst": law.get("법령일련번호"),
-                "공포일자": law.get("공포일자"),
-                "시행일자": law.get("시행일자"),
-                "제개정구분": law.get("제개정구분명"),
-            }, ""
-    return None, "검색 결과에 정확히 일치하는 현행 법령 없음"
+    # 같은 법령명으로 '현행' 행이 여럿 올 수 있다 — 부칙으로 시행일을 미룬 조문이 그날 시행되면
+    # 예전 공포본이 그 시행일자를 달고 다시 '현행'으로 잡힌다. 첫 행을 그대로 쓰면 MST가 옛
+    # 공포본으로 되돌아가는 가짜 변경이 난다(2027-01-01: 소득세법 시행규칙, 법인세법 시행령·시행규칙).
+    # 가장 늦게 공포된 본을 고른다.
+    hits = [law for law in laws
+            if law.get("법령명한글") == name and law.get("현행연혁코드") == "현행"]
+    if not hits:
+        return None, "검색 결과에 정확히 일치하는 현행 법령 없음"
+    return pick_latest(hits), ""
+
+
+def _num(v) -> int:
+    try:
+        return int(str(v or "0").strip() or 0)
+    except ValueError:
+        return 0
+
+
+def pick_latest(hits: list[dict]) -> dict:
+    """현행 후보 중 공포일자 → 법령일련번호(MST)가 가장 큰 행의 메타데이터."""
+    law = max(hits, key=lambda x: (_num(x.get("공포일자")), _num(x.get("법령일련번호"))))
+    return {
+        "mst": law.get("법령일련번호"),
+        "공포일자": law.get("공포일자"),
+        "시행일자": law.get("시행일자"),
+        "제개정구분": law.get("제개정구분명"),
+    }
 
 
 def fetch_current_web(name: str) -> tuple[dict | None, str]:

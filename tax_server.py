@@ -207,6 +207,8 @@ def calc_transfer_tax(
     basic_deduction: int | None = None,
     surcharge_rate: float = -1.0,
     heavy_home_count: int = 0,
+    heavy_relief_eligible: bool | None = None,
+    long_residence_home: bool = False,
 ) -> dict:
     """Korea capital gains tax (양도소득세) on real estate: rate, long-term holding deduction, heavy rates, surtax. Returns the statute trail.
 
@@ -246,21 +248,64 @@ def calc_transfer_tax(
         (영 §160) — 안분 후의 값을 기준으로 별도 계산 필요
       · 같은 과세기간 2회 이상 양도 시 합산 비교과세(§104⑤)
 
+    2027-01-01 시행 개정(법률 제22151호, 2026.12.22.):
+      · heavy_relief_eligible: §104⑧ 한시 완화(2027년 양도 +5%p/+10%p, 2028년 +10%p/+15%p) 대상 여부.
+        '보유기간 등을 고려하여 대통령령으로 정하는 주택'에만 적용되고 시행령 위임 조문이 2027-01-01 현재
+        없다. True로 확정해 넘길 때만 완화 세율을 쓰고, 미지정(None)이면 ⑦ 세율(+20%p/+30%p)로 계산하되
+        결과 "경고"에 미판정을 남긴다.
+      · long_residence_home: §103① 단서 장기거주주택(1세대1주택·거주 10년 이상·양도가액 30억 이하·
+        특수관계인 양도 아님) 기본공제 2,500만원. 요건 충족은 호출자가 확정한다.
+      · 비사업용토지: 2028.1.1. 이후 양도분은 +20%p.
+      · 2028년 이후 양도분은 §95가 장기거주/장기보유 소득공제로 개편된다 — 개편 산식이 없으므로
+        long_term_deduction_rate > 0이면 거부한다.
+
     Returns:
         계산 과정이 담긴 dict (양도차익, 과세표준, 산출세액 등 단계별로 반환 — 검증 가능하도록)
     """
     # ── 1·2층 배선: 미지정 인자는 상수표(연도별)에서 읽는다 ──────────────────
     src = {}
+    경고 = []
+    if year >= 2028 and long_term_deduction_rate > 0:
+        raise ValueError(
+            "2028.1.1. 이후 양도분은 소득세법 §95가 장기거주 소득공제(주택·입주권, 거주기간 기준)·"
+            "장기보유 소득공제(그 밖)로 개편된다(법률 제22151호 부칙 §1 1호·§11). 공제율·한도"
+            "(2028년 20억, 2029년~ 10억)·시행령 위임사항이 엔진에 없으므로 종전 장특공제율로는 "
+            "계산하지 않는다 — long_term_deduction_rate=0으로 공제 전 세액만 보거나 개편 반영을 기다릴 것")
     if surcharge_rate < 0:
         surcharge_rate = 0.0
         if heavy_home_count >= 2:
             rates = tax_params.get_param("양도세.중과.가산세율", year)
             surcharge_rate = rates["3주택이상" if heavy_home_count >= 3 else "2주택"]
             src["중과 가산세율"] = tax_params.cite("양도세.중과.가산세율", year)
+            relief = tax_params.transfer_heavy_relief(year, heavy_home_count)
+            if relief is not None:
+                if heavy_relief_eligible:
+                    surcharge_rate = relief
+                    src["중과 가산세율"] = tax_params.cite("양도세.중과.가산세율.한시완화", year)
+                    경고.append("§104⑧ 한시 완화 세율(+%d%%p) 적용 — '대통령령으로 정하는 주택' 해당 여부는 "
+                              "호출자가 확정한 값이다(시행령 위임 조문 2027-01-01 현재 미공포)" % round(relief * 100))
+                elif heavy_relief_eligible is None:
+                    경고.append("§104⑧ 한시 완화(%d년 양도 +%d%%p) 대상 여부 미판정 — §104⑦ 세율(+%d%%p)로 계산했다. "
+                              "대통령령으로 정하는 주택이면 heavy_relief_eligible=True로 다시 계산할 것"
+                              % (year, round(relief * 100), round(surcharge_rate * 100)))
     if long_term_deduction_rate < 0:
         long_term_deduction_rate = 0.0   # 판정 결과를 못 받았으면 안전하게 0
     if basic_deduction is not None and basic_deduction < 0:
         raise ValueError("basic_deduction은 0 이상이어야 합니다(미지정은 생략 또는 null)")
+    if long_residence_home:
+        if basic_deduction is not None:
+            raise ValueError("long_residence_home과 basic_deduction을 함께 지정할 수 없습니다")
+        p = tax_params.get_param("양도세.기본공제.장기거주주택", year)   # 2026년 이전이면 여기서 거부된다
+        if asset_type != "주택":
+            raise ValueError("장기거주주택 기본공제(§103① 단서)는 주택(부수토지 포함)에만 적용")
+        if sale_price > p["양도가액한도"]:
+            raise ValueError("양도가액 %s원 > 30억원 — 장기거주주택 기본공제(§103① 단서) 대상 아님"
+                             % format(sale_price, ","))
+        basic_deduction = p["공제액"]
+        src["기본공제"] = tax_params.cite("양도세.기본공제.장기거주주택", year)
+        경고.append("장기거주주택 기본공제 2,500만원 적용 — 1세대1주택·거주 10년 이상·특수관계인 양도 아님은 "
+                  "호출자가 확정한 값이다. 같은 과세기간 다른 양도가 있으면 250만원 초과분은 이 주택 "
+                  "양도소득금액에서만 공제(§103① 단서), 공동소유·분할양도는 안분(④)")
     if basic_deduction is None:
         basic_deduction = tax_params.get_param("양도세.기본공제", year)
         src["기본공제"] = tax_params.cite("양도세.기본공제", year)
@@ -271,7 +316,8 @@ def calc_transfer_tax(
         src["세율표"] = tax_params.cite("양도세.기본세율표", year)
         if asset_type == "비사업용토지":
             add = tax_params.get_param("양도세.비사업용토지.가산세율", year)
-            tax_brackets = [dict(b, rate=b["rate"] + add) for b in tax_brackets]
+            # 0.35+0.1 = 0.44999…(부동소수) → 세액이 1원 모자라던 것을 막는다
+            tax_brackets = [dict(b, rate=round(b["rate"] + add, 6)) for b in tax_brackets]
             src["비사업용토지 가산"] = tax_params.cite(key, year)
 
     if surcharge_rate > 0 and long_term_deduction_rate > 0:
@@ -300,7 +346,7 @@ def calc_transfer_tax(
         if bracket["upto"] is None or taxable_base <= bracket["upto"]:
             break
 
-    applied_rate = base_rate + surcharge_rate
+    applied_rate = round(base_rate + surcharge_rate, 6)
     calculated_tax = max(_곱(taxable_base, applied_rate) - progressive_deduction, 0)
 
     # §104① 후단·§104⑦ 후단 — 하나의 자산이 둘 이상 세율에 해당하면 산출세액이 큰 것을
@@ -350,6 +396,7 @@ def calc_transfer_tax(
         "세율 비교(§104① 후단)": 비교,
         "채택": 채택["근거"],
         "값 출처": src,
+        **({"경고": 경고} if 경고 else {}),
     }
 
 @mcp.tool(title='Acquisition tax (취득세)', annotations=ToolAnnotations(title='Acquisition tax (취득세)', readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
@@ -1804,13 +1851,13 @@ def judge_second_home_exclusion(
     주택수 제외 특례 3형제 — 조특법 §99의4(농어촌·고향주택) / §71의2(인구감소지역) / §98의9(준공후미분양).
 
     kind: "농어촌주택"|"고향주택"|"인구감소지역주택"|"인구감소관심지역주택"|"준공후미분양주택".
-    준공후미분양주택(§98의9·영 §98의8): 취득 2024-01-10~**2026-12-31 일몰**, 수도권 밖 소재,
+    준공후미분양주택(§98의9·영 §98의8): 취득 2024-01-10~**2027-12-31 일몰**(2026.12.22. 개정으로 1년 연장), 수도권 밖 소재,
     전용 85㎡ 이하·취득가액 7억 이하, 양도자가 사업주체·분양사업자·시공자, 양수자가 최초 계약자,
     사용검사일까지 분양계약이 없어 선착순 공급된 것 — exclusive_area_m2·acquisition_price·
     first_contract·seller_is_supplier로 판정한다.
     농어촌주택: 취득 2003-08-01~2028-12-31, 기준시가 3억(한옥 4억) 이하, 3년 보유,
     일반주택과 같거나 연접한 읍·면·동이면 배제(§99의4③).
-    인구감소지역주택: 취득 2024-01-04~**2026-12-31 일몰**, 기준시가 수도권 밖 9억 /
+    인구감소지역주택: 취득 2024-01-04~**2029-12-31 일몰**(2026.12.22. 개정으로 3년 연장), 기준시가 수도권 밖 9억 /
     수도권 인구감소지역·인구감소관심지역 4억, 종전 주택과 같은 시·군·구면 배제(영 §68의2①).
     종부세 1세대1주택자 간주는 9/16~9/30 별도 신청 필요(§71의2②③).
     두 특례 모두 특례 주택을 **나중에** 취득해야 적용된다.

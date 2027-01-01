@@ -21,6 +21,8 @@ _CASES = [json.loads(l) for l in (ROOT / "data" / "verification" / "node_cases" 
 
 @pytest.mark.parametrize("case", _CASES, ids=[c["case_id"] for c in _CASES])
 def test_l6_case(case):
+    if not case.get("활성", True):
+        pytest.skip(case.get("제외사유", "비활성"))
     ok, detail = verify_node_cases.run_case(case)
     assert ok, detail
 

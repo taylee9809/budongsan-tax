@@ -89,13 +89,30 @@ def get_row(key, year):
     raise ParamNotVerified(
         "'%s'는 %s년 값이 검증되지 않았습니다(검증된 연도: %s). "
         "법제처 원문으로 %s년 시행 조문을 확인해 상수표에 행을 추가하기 전에는 "
-        "계산하지 않습니다 — 근거: %s"
-        % (key, year, years or "없음", year, row.get("근거", "미기재"))
+        "계산하지 않습니다 — 근거: %s%s"
+        % (key, year, years or "없음", year, row.get("근거", "미기재"),
+           # 법 개정으로 값·구조가 바뀐 행은 무엇이 바뀌었는지 같이 알려 준다(2027-01-01).
+           (" / 개정: " + row["개정"]) if row.get("개정") else "")
     )
 
 
 def get_param(key, year):
     return get_row(key, year)["값"]
+
+
+def transfer_heavy_relief(year, heavy_home_count):
+    """소득세법 §104⑧ 한시 완화 가산세율(2027·2028 양도분). 해당 연도가 아니면 None.
+
+    ⑧은 '대통령령으로 정하는 주택'에만 적용되므로 대상 여부는 호출자가 확정해야 한다.
+    """
+    try:
+        table = get_param("양도세.중과.가산세율.한시완화", year)
+    except ParamNotVerified:
+        return None
+    band = table.get(str(year))
+    if not band or heavy_home_count < 2:
+        return None
+    return band["3주택이상" if heavy_home_count >= 3 else "2주택"]
 
 
 def sangjeung_filing_credit_rate(year):
